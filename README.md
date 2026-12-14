@@ -43,7 +43,7 @@
 
 ## 检索效果
 
-运行 `python hybrid_search.py`，用「基础版 OCR 有多少额度？」查看精排前后的文档顺序。这个问题要同时找到旧称和额度两条依据。
+运行 `python -m retrieval.demo`，用「基础版 OCR 有多少额度？」查看精排前后的文档顺序。这个问题要同时找到旧称和额度两条依据。
 
 | 证据 | RRF 排名 | BGE 精排排名 |
 |---|---:|---:|
@@ -57,24 +57,44 @@
 
 ```mermaid
 flowchart TD
-    A[文字及可选截图] --> B[Supervisor · 意图识别与追问改写]
-    B -->|信息不足| C[澄清问题]
-    B -->|技术支持或套餐咨询| D{选择检索策略}
-    D -->|graph| E[Neo4j 套餐与别名]
-    D -->|hybrid| F[BM25 + Milvus]
-    D -->|combined| E
-    D -->|combined| F
-    F --> G[RRF 融合 → BGE 精排 → 相邻块扩展]
-    E --> H[整合参考资料]
-    G --> H
-    H --> I[所选 Agent 回答或调用工具补查]
+    Q["用户提问"] --> S
+    P["可选截图"] --> O["RapidOCR · 本地识别"] --> S
+    H["上一轮问题与分支"] -.-> S
+    S["LangGraph Supervisor<br/>识别意图 · 补全追问 · 选择专员"] -->|信息不足| C["请用户补充信息"]
+    S -->|问题明确| R
+
+    subgraph K["首次检索"]
+        R{"检索策略"}
+        R -->|graph| G["Neo4j 套餐图谱<br/>别名 · 价格 · 功能额度"]
+        R -->|combined| B["同时查询两路"]
+        B --> G
+        B --> T
+        R -->|hybrid| T["BM25 关键词 + Milvus 向量<br/>各召回 5 条"]
+        G -.->|异常或无结果时回退| T
+        T --> F["RRF 融合取 5 条<br/>BGE 精排取 3 条 · 补相邻块"]
+        G -->|有结果| E["汇总本轮资料"]
+        F --> E
+    end
+
+    E -->|按已选分支| A["技术支持 Agent<br/>可补查文档"]
+    E -->|按已选分支| D["套餐咨询 Agent<br/>可补查文档与套餐图谱"]
+    A --> Y["结合会话记忆回答并标注来源"]
+    D --> Y
+    Y -.-> V["评估模式 · 核对本轮证据与回答"]
+
+    classDef route fill:#164565,color:#fff,stroke:#164565
+    classDef agent fill:#ddf6ec,color:#104735,stroke:#32866b
+    classDef source fill:#eaf2ff,color:#17375c,stroke:#658bbd
+    class S,Y route
+    class A,D agent
+    class G,T,F source
 ```
 
 | 模块 | 实现 |
 |---|---|
 | [路由与会话](router.py) | Pydantic 校验模型决策，LangGraph 条件边选择专员。分流异常时回退关键词规则 |
 | [客服专员](agents/support.py) | 技术支持与套餐咨询共享模型，各自配置提示词、工具和内存检查点 |
-| [文档入库](ingest.py) | 递归切分 TXT，本地 BGE 编码，按连续 ID 全量同步 Milvus |
+| [文档入库](retrieval/ingest.py) | 递归切分 TXT，本地 BGE 编码，按连续 ID 全量同步 Milvus |
 | [混合检索](retrieval/hybrid_search.py) | 两路各取 5 条，RRF 融合后取 5 条，精排保留 3 条，补充首条命中同文件的相邻块 |
 | [套餐图谱](knowledge_graph/plans.py) | 用参数化 Cypher 关联套餐、旧称和功能限制 |
 | [检索策略](retrieval/search.py) | 按问题组合证据，图谱不可用或无结果时回退文本检索 |
@@ -102,12 +122,21 @@ python -c "from pathlib import Path; Path('.env').open('x', encoding='utf8').wri
 先在 [setting.py](setting.py) 确认使用项目专用的 Milvus 集合。全量同步会覆盖同 ID 记录并清理超出本次编号范围的记录。
 
 ```bash
-python ingest.py
+python -m retrieval.ingest
 python -m knowledge_graph.plans
 python router.py
 ```
 
 仅使用文本库时跳过第二条命令。输入问题后，截图路径可直接回车，或填写 `upload_error_demo.png`。输入 `q` 结束会话。
+
+## 调试与评估
+
+在项目根目录运行以下命令，无需重复入库。
+
+- `python -m retrieval.demo` 查看混合检索排序。
+- `python -m retrieval.search` 测试图谱与文本联合检索。
+- `python -m evaluation.evaluate` 新建会话，通过正式路由回答单个问题，展示首次检索与本轮工具补查资料，再调用模型评审。回车使用“有哪些套餐”，额外检查资料和回答是否包含四个套餐名。关键词覆盖不能证明回答正确。
+- `python -m examples.single_agent` 运行原单 Agent 练习。此命令和评估均会调用模型服务。
 
 ## 适用范围
 

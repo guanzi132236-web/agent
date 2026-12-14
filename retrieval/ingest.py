@@ -3,11 +3,11 @@ from setting import MILVUS_URI, COLLECTION_NAME
 from langchain_community.document_loaders import TextLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pymilvus import MilvusClient
-from embeddings import create_embedding_model
+from retrieval.embeddings import create_embedding_model
 
 def main():
     #文档下载
-    data_dir = Path(__file__).resolve().parent/"data"
+    data_dir = Path(__file__).resolve().parents[1] / "data"
     docs = []
 
     for path in sorted(data_dir.glob("*.txt")):

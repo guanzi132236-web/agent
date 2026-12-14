@@ -26,6 +26,7 @@ class RouterState(TypedDict, total=False):
     thread_id: str
     decision: RouteDecision
     answer: str
+    evidence: str
 
 
 router_model = model.with_structured_output(RouteDecision, method="json_mode")
@@ -76,7 +77,18 @@ def respond(state, agent):
     message = f"原问题：{state['question']}\n本轮完整问题：{decision.query}\n参考资料：\n{evidence}"
     config = {"configurable": {"thread_id": state.get("thread_id", "customer_support_rag")}}
     result = agent.invoke({"messages": [{"role": "user", "content": message}]}, config=config)
-    return {"answer": result["messages"][-1].content, "previous_question": decision.query}
+    # 检查点会返回整段对话，只保留最后一条用户消息之后的工具资料。
+    supplements = []
+    for item in reversed(result["messages"]):
+        if item.type == "human":
+            break
+        if item.type == "tool" and item.name in {"search_knowledge", "compare_plans"}:
+            supplements.append(str(item.content))
+    return {
+        "answer": result["messages"][-1].content,
+        "previous_question": decision.query,
+        "evidence": "\n\n".join([evidence, *reversed(supplements)]),
+    }
 
 
 # LangGraph 传入 state，业务节点把对应的 Agent 作为第二个参数交给 respond。
@@ -89,7 +101,7 @@ def plan_consulting(state):
 
 
 def clarify(state):
-    return {"answer": "请具体说一下你想了解的功能或遇到的问题。", "previous_question": ""}
+    return {"answer": "请具体说一下你想了解的功能或遇到的问题。", "previous_question": "", "evidence": ""}
 
 
 builder = StateGraph(RouterState)

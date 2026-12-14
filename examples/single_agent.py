@@ -9,8 +9,10 @@ agent = create_agent(model=model, tools=[search_knowledge], checkpointer=InMemor
 
 
 def main():
-    from router import main as run_chat
-    run_chat()
+    question = input("输入单 Agent 测试问题：").strip()
+    if question:
+        result = agent.invoke({"messages": [("user", question)]}, config=config)
+        print(result["messages"][-1].content)
 
 
 if __name__ == "__main__":
